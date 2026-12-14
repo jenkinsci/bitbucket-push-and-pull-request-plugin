@@ -80,9 +80,9 @@ class BitBucketPPRServerNotificationEgressTest {
           .thenReturn(mock(StandardUsernamePasswordCredentials.class));
 
       List<String> sentUrls = new ArrayList<>();
-      sender.when(() -> BitBucketPPRNotificationSender.sendBasicAuth(any(), any(), anyString(), any()))
+      sender.when(() -> BitBucketPPRNotificationSender.send(any(), any(), any(), anyString(), any()))
           .thenAnswer(inv -> {
-            sentUrls.add(inv.getArgument(2));
+            sentUrls.add(inv.getArgument(3));
             return new BitBucketPPRApiResponse(200, "");
           });
 

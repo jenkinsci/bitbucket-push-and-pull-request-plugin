@@ -40,7 +40,9 @@ public record BitBucketPPRServerNotificationConfig(String baseUrl, String creden
       return new BitBucketPPRServerNotificationConfig(
           trigger.getPropagationUrl(), trigger.getCredentialsId());
     }
-    if (!isBlank(globalConfig.getPropagationUrl()) && !isBlank(globalConfig.getCredentialsId())) {
+    if (globalConfig != null
+        && !isBlank(globalConfig.getPropagationUrl())
+        && !isBlank(globalConfig.getCredentialsId())) {
       return new BitBucketPPRServerNotificationConfig(
           globalConfig.getPropagationUrl(), globalConfig.getCredentialsId());
     }

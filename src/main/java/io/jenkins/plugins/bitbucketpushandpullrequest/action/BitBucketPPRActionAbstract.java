@@ -21,14 +21,31 @@
 
 package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
+import java.util.regex.Pattern;
+import org.apache.commons.lang3.StringUtils;
 import hudson.model.InvisibleAction;
 import io.jenkins.plugins.bitbucketpushandpullrequest.config.BitBucketPPRPluginConfig;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 
-import static org.apache.commons.lang3.ObjectUtils.isEmpty;
-
 public class BitBucketPPRActionAbstract extends InvisibleAction {
+  private static final Pattern SAFE_PATH_SEGMENT = Pattern.compile("^[A-Za-z0-9._~-]+$");
+
   private String propagationUrl = "";
+
+  protected static boolean isSafePathSegment(String value) {
+    return StringUtils.isNotBlank(value)
+        && !".".equals(value)
+        && !"..".equals(value)
+        && SAFE_PATH_SEGMENT.matcher(value).matches();
+  }
+
+  protected static String stripTrailingSlashes(String value) {
+    String trimmed = value.trim();
+    while (trimmed.endsWith("/")) {
+      trimmed = trimmed.substring(0, trimmed.length() - 1);
+    }
+    return trimmed;
+  }
 
   /**
    * Returns {@code value} if it is non-null, otherwise throws a

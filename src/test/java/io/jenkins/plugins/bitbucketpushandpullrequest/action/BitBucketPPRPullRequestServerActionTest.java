@@ -23,17 +23,21 @@ package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.google.gson.Gson;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
 import io.jenkins.plugins.bitbucketpushandpullrequest.config.BitBucketPPRPluginConfig;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRHookEvent;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRPayload;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.server.BitBucketPPRServerClone;
+import io.jenkins.plugins.bitbucketpushandpullrequest.model.server.BitBucketPPRServerPayload;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -193,5 +197,65 @@ class BitBucketPPRPullRequestServerActionTest {
       assertTrue(scmUrls.contains("ssh://git@bitbucket.example.org/fork/repo.git"));
       assertEquals(3, scmUrls.size());
     }
+  }
+
+  @Test
+  void getChangedFilesLinksUsesToRefRepositoryAndPreservesContextPath() throws Exception {
+    String payloadJson =
+        """
+        {
+          "pullRequest": {
+            "id": 42,
+            "fromRef": {
+              "repository": {
+                "slug": "fork-repo",
+                "project": {"key": "FORK"},
+                "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/fork/fork-repo.git"}]}
+              }
+            },
+            "toRef": {
+              "repository": {
+                "slug": "my-repo",
+                "project": {"key": "PROJ"},
+                "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/proj/my-repo.git"}]}
+              }
+            }
+          }
+        }
+        """;
+    BitBucketPPRPayload payload = new Gson().fromJson(payloadJson, BitBucketPPRServerPayload.class);
+    BitBucketPPRPullRequestServerAction action =
+        new BitBucketPPRPullRequestServerAction(payload, mock(BitBucketPPRHookEvent.class));
+
+    assertEquals(BitBucketPPRClientType.SERVER, action.getClientType());
+    assertEquals(
+        List.of(
+            "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/my-repo/pull-requests/42/changes?limit=1000"),
+        action.getChangedFilesLinks("https://bitbucket.example.com/bitbucket/"));
+    assertEquals("", action.getPropagationUrl());
+  }
+
+  @Test
+  void getChangedFilesLinksRejectsInvalidPathSegments() throws Exception {
+    String payloadJson =
+        """
+        {
+          "pullRequest": {
+            "id": 42,
+            "toRef": {
+              "repository": {
+                "slug": "my-repo",
+                "project": {"key": "../PROJ"},
+                "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/proj/my-repo.git"}]}
+              }
+            }
+          }
+        }
+        """;
+    BitBucketPPRPayload payload = new Gson().fromJson(payloadJson, BitBucketPPRServerPayload.class);
+    BitBucketPPRPullRequestServerAction action =
+        new BitBucketPPRPullRequestServerAction(payload, mock(BitBucketPPRHookEvent.class));
+
+    assertNull(action.getChangedFilesLinks("https://bitbucket.example.com"));
   }
 }

@@ -22,6 +22,7 @@
 package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRHookEvent;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRPayload;
@@ -246,13 +247,46 @@ public class BitBucketPPRPullRequestServerAction extends BitBucketPPRActionAbstr
     return getBaseUrl() + "/rest/build-status/1.0/commits/" + commitId;
   }
 
+  @Override
+  public BitBucketPPRClientType getClientType() {
+    return BitBucketPPRClientType.SERVER;
+  }
+
+  @Override
+  public List<String> getChangedFilesLinks(String baseUrl) throws MalformedURLException {
+    var pullRequest = payload.getServerPullRequest();
+    var repository = pullRequest.getToRef().getRepository();
+    String projectKey = repository.getProject() != null ? repository.getProject().getKey() : null;
+    String repoSlug = repository.getSlug();
+    Long pullRequestId = pullRequest.getId();
+    if (!isSafePathSegment(projectKey) || !isSafePathSegment(repoSlug) || pullRequestId == null) {
+      logger.warning(
+          "Refusing to query Bitbucket Server pull request with invalid path segments");
+      return null;
+    }
+    if (StringUtils.isBlank(baseUrl)) {
+      throw new MalformedURLException("Bitbucket Server base URL is blank");
+    }
+    String normalizedBase = stripTrailingSlashes(new URL(baseUrl).toString());
+    return List.of(
+        normalizedBase
+            + "/rest/api/1.0/projects/"
+            + projectKey
+            + "/repos/"
+            + repoSlug
+            + "/pull-requests/"
+            + pullRequestId
+            + "/changes?limit=1000");
+  }
+
   private String getBaseUrl() throws MalformedURLException {
     if (StringUtils.isBlank(this.getPropagationUrl())) {
       throw new RuntimeException("Propagation url not set");
     }
-    
     String baseCommitLink = new URL(this.getPropagationUrl()).toString();
-    return baseCommitLink.endsWith("/")? baseCommitLink.substring(0, baseCommitLink.length() - 1) : baseCommitLink;
+    return baseCommitLink.endsWith("/")
+        ? baseCommitLink.substring(0, baseCommitLink.length() - 1)
+        : baseCommitLink;
   }
 
   @Override

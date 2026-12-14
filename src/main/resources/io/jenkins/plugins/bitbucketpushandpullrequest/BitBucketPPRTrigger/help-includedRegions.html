@@ -1,0 +1,8 @@
+<div>
+  <p>Regular expressions (one per line) matched against repository-relative paths of files changed
+  by a push or pull request. A build is scheduled when at least one changed file matches at least
+  one pattern (using Java <code>Pattern.matcher(path).matches()</code>).</p>
+  <p>Examples: <code>java/.*</code>, <code>java/Dockerfile</code>, <code>.*\.gradle</code>.
+  Leave blank to trigger on every change. Changed files are fetched from the Bitbucket REST API
+  using the credential configured on this trigger or in the global plugin configuration.</p>
+</div>

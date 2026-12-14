@@ -22,6 +22,7 @@
 package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
 import io.jenkins.plugins.bitbucketpushandpullrequest.common.BitBucketPPRUtils;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRRepositoryNotParsedException;
@@ -39,6 +40,7 @@ import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRLi
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRLinks;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRPullRequest;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRRepository;
+import org.apache.commons.lang3.StringUtils;
 
 import static io.jenkins.plugins.bitbucketpushandpullrequest.common.BitBucketPPRConst.PULL_REQUEST_MERGED;
 import static java.util.Objects.nonNull;
@@ -252,6 +254,35 @@ public class BitBucketPPRPullRequestAction extends BitBucketPPRActionAbstract
     return String.join("/", baseCommitLink, BITBUCKET_REPOSITORIES, workspace, repoSlug, COMMIT)
         + '/'
         + this.getLatestCommit();
+  }
+
+  @Override
+  public BitBucketPPRClientType getClientType() {
+    return BitBucketPPRClientType.CLOUD;
+  }
+
+  @Override
+  public List<String> getChangedFilesLinks(String baseUrl) {
+    if (!isSafePathSegment(workspace)
+        || !isSafePathSegment(repoSlug)
+        || !isSafePathSegment(pullRequestId)) {
+      logger.warning("Refusing to query Bitbucket Cloud pull request with invalid path segments");
+      return null;
+    }
+    String apiBase =
+        StringUtils.isBlank(baseUrl)
+            ? BITBUCKET_API_BASE_URL
+            : stripTrailingSlashes(baseUrl);
+    return List.of(
+        String.join(
+            "/",
+            apiBase,
+            BITBUCKET_REPOSITORIES,
+            workspace,
+            repoSlug,
+            PULL_REQUEST_API,
+            pullRequestId,
+            "diffstat"));
   }
 
   @Override

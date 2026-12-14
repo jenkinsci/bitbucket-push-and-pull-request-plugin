@@ -25,6 +25,7 @@ import java.net.MalformedURLException;
 import java.util.List;
 
 import hudson.model.Action;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRPayload;
 
 public interface BitBucketPPRAction extends Action {
@@ -131,6 +132,14 @@ public interface BitBucketPPRAction extends Action {
   }
 
   default List<String> getCommitLinks() throws MalformedURLException {
+    return null;
+  }
+
+  default BitBucketPPRClientType getClientType() {
+    return null;
+  }
+
+  default List<String> getChangedFilesLinks(String baseUrl) throws MalformedURLException {
     return null;
   }
 

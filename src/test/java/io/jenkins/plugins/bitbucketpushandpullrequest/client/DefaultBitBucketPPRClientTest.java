@@ -64,7 +64,7 @@ class DefaultBitBucketPPRClientTest {
       when(context.getUserRemoteConfig()).thenReturn(scm);
       when(context.getStandardCredentials(anyString()))
           .thenReturn(mock(StandardUsernamePasswordCredentials.class));
-      sender.when(() -> BitBucketPPRNotificationSender.sendBasicAuth(any(), any(), anyString(), any()))
+      sender.when(() -> BitBucketPPRNotificationSender.send(any(), any(), any(), anyString(), any()))
           .thenReturn(new BitBucketPPRApiResponse(200, ""));
 
       new DefaultBitBucketPPRClient(BitBucketPPRClientType.CLOUD, context)
@@ -84,7 +84,7 @@ class DefaultBitBucketPPRClientTest {
           .thenReturn(new BitBucketPPRServerNotificationConfig(SERVER_BASE, SERVER_CRED));
       when(context.getStandardCredentials(anyString(), anyString()))
           .thenReturn(mock(StandardUsernamePasswordCredentials.class));
-      sender.when(() -> BitBucketPPRNotificationSender.sendBasicAuth(any(), any(), anyString(), any()))
+      sender.when(() -> BitBucketPPRNotificationSender.send(any(), any(), any(), anyString(), any()))
           .thenReturn(new BitBucketPPRApiResponse(200, ""));
 
       new DefaultBitBucketPPRClient(BitBucketPPRClientType.SERVER, context)

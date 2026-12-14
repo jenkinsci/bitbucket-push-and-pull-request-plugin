@@ -22,15 +22,20 @@
 package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.google.gson.Gson;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
 import io.jenkins.plugins.bitbucketpushandpullrequest.config.BitBucketPPRPluginConfig;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRHookEvent;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRPayload;
+import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRCloudPayload;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -87,5 +92,49 @@ class BitBucketPPRPullRequestActionTest {
       assertThrows(BitBucketPPRPayloadPropertyNotFoundException.class,
           () -> new BitBucketPPRPullRequestAction(payloadMock, event));
     }
+  }
+
+  @Test
+  void getChangedFilesLinksBuildsCloudDiffstatUrlAndIgnoresPayloadHosts() throws Exception {
+    String payloadJson =
+        """
+        {
+          "repository": {
+            "links": {
+              "html": {"href": "https://evil-html.example/my-workspace/my-repo"}
+            }
+          },
+          "pullrequest": {
+            "id": "42",
+            "links": {
+              "diffstat": {"href": "https://evil.example/steal-credentials"}
+            }
+          }
+        }
+        """;
+    BitBucketPPRPayload payload = new Gson().fromJson(payloadJson, BitBucketPPRCloudPayload.class);
+    BitBucketPPRPullRequestAction action =
+        new BitBucketPPRPullRequestAction(payload, mock(BitBucketPPRHookEvent.class));
+
+    action.setPropagationUrl("https://ignored-propagation.example");
+    assertEquals(BitBucketPPRClientType.CLOUD, action.getClientType());
+    assertEquals(
+        List.of("https://api.bitbucket.org/2.0/repositories/my-workspace/my-repo/pullrequests/42/diffstat"),
+        action.getChangedFilesLinks(""));
+    assertEquals(
+        List.of("https://custom.example/repositories/my-workspace/my-repo/pullrequests/42/diffstat"),
+        action.getChangedFilesLinks("https://custom.example/"));
+  }
+
+  @Test
+  void getChangedFilesLinksRejectsInvalidPathSegments() throws Exception {
+    BitBucketPPRPayload payloadMock = mock(BitBucketPPRPayload.class, RETURNS_DEEP_STUBS);
+    when(payloadMock.getRepository().getLinks().getHtml().getHref())
+        .thenReturn("https://bitbucket.org/my-workspace/my-repo");
+    when(payloadMock.getPullRequest().getId()).thenReturn("../evil");
+    BitBucketPPRPullRequestAction action =
+        new BitBucketPPRPullRequestAction(payloadMock, mock(BitBucketPPRHookEvent.class));
+
+    assertNull(action.getChangedFilesLinks(""));
   }
 }
