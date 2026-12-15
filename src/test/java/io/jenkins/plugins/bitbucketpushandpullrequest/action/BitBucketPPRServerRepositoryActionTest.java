@@ -30,11 +30,14 @@ import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.google.gson.Gson;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
 import io.jenkins.plugins.bitbucketpushandpullrequest.config.BitBucketPPRPluginConfig;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRPayload;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.server.BitBucketPPRServerChange;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.server.BitBucketPPRServerClone;
+import io.jenkins.plugins.bitbucketpushandpullrequest.model.server.BitBucketPPRServerPayload;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -196,5 +199,89 @@ class BitBucketPPRServerRepositoryActionTest {
       action.setPropagationUrl(propagationUrl);
       return action.getCommitLinks();
     }
+  }
+
+  @Test
+  void getChangedFilesLinksBuildsCommitChangesUrls() throws Exception {
+    String pushJson =
+        """
+        {
+          "repository": {
+            "slug": "my-repo",
+            "project": {"key": "PROJ"},
+            "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/proj/my-repo.git"}]}
+          },
+          "changes": [
+            {
+              "refId": "refs/heads/main",
+              "ref": {"displayId": "main", "type": "BRANCH"},
+              "fromHash": "abc123",
+              "toHash": "def456",
+              "type": "UPDATE"
+            }
+          ]
+        }
+        """;
+    BitBucketPPRServerRepositoryAction action =
+        new BitBucketPPRServerRepositoryAction(
+            new Gson().fromJson(pushJson, BitBucketPPRServerPayload.class));
+
+    assertEquals(BitBucketPPRClientType.SERVER, action.getClientType());
+    assertEquals(
+        List.of(
+            "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/my-repo/commits/def456/changes?limit=1000&since=abc123"),
+        action.getChangedFilesLinks("https://bitbucket.example.com/"));
+    assertEquals("", action.getPropagationUrl());
+  }
+
+  @Test
+  void getChangedFilesLinksReturnsNullOnBranchCreationOrInvalidSegments() throws Exception {
+    String branchCreationJson =
+        """
+        {
+          "repository": {
+            "slug": "my-repo",
+            "project": {"key": "PROJ"},
+            "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/proj/my-repo.git"}]}
+          },
+          "changes": [
+            {
+              "refId": "refs/heads/feature",
+              "ref": {"displayId": "feature", "type": "BRANCH"},
+              "fromHash": "0000000000000000000000000000000000000000",
+              "toHash": "def456",
+              "type": "ADD"
+            }
+          ]
+        }
+        """;
+    BitBucketPPRServerRepositoryAction branchCreation =
+        new BitBucketPPRServerRepositoryAction(
+            new Gson().fromJson(branchCreationJson, BitBucketPPRServerPayload.class));
+    assertNull(branchCreation.getChangedFilesLinks("https://bitbucket.example.com"));
+
+    String invalidSegmentJson =
+        """
+        {
+          "repository": {
+            "slug": "../evil",
+            "project": {"key": "PROJ"},
+            "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/proj/my-repo.git"}]}
+          },
+          "changes": [
+            {
+              "refId": "refs/heads/main",
+              "ref": {"displayId": "main", "type": "BRANCH"},
+              "fromHash": "abc123",
+              "toHash": "def456",
+              "type": "UPDATE"
+            }
+          ]
+        }
+        """;
+    BitBucketPPRServerRepositoryAction invalid =
+        new BitBucketPPRServerRepositoryAction(
+            new Gson().fromJson(invalidSegmentJson, BitBucketPPRServerPayload.class));
+    assertNull(invalid.getChangedFilesLinks("https://bitbucket.example.com"));
   }
 }

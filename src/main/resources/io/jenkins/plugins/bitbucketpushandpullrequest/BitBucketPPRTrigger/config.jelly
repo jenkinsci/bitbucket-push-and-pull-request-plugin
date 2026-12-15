@@ -12,4 +12,7 @@
     <f:entry title="Propagation URL" field="propagationUrlTitle">
         <f:textbox field="propagationUrl"/>
     </f:entry>
+    <f:entry title="Included Regions" field="includedRegions">
+        <f:textarea field="includedRegions"/>
+    </f:entry>
 </j:jelly>

@@ -22,6 +22,8 @@
 package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
+import io.jenkins.plugins.bitbucketpushandpullrequest.common.BitBucketPPRConst;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.BitBucketPPRPayload;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.server.BitBucketPPRServerChange;
@@ -185,7 +187,10 @@ public class BitBucketPPRServerRepositoryAction extends BitBucketPPRActionAbstra
     }
 
     String baseCommitLink = new URL(this.getPropagationUrl()).toString();
-    baseCommitLink = baseCommitLink.endsWith("/") ? baseCommitLink.substring(0, baseCommitLink.length() - 1) : baseCommitLink;
+    baseCommitLink =
+        baseCommitLink.endsWith("/")
+            ? baseCommitLink.substring(0, baseCommitLink.length() - 1)
+            : baseCommitLink;
 
     List<BitBucketPPRServerChange> changes = payload.getServerChanges();
     List<String> links = new ArrayList<>();
@@ -193,6 +198,69 @@ public class BitBucketPPRServerRepositoryAction extends BitBucketPPRActionAbstra
       links.add(baseCommitLink + "/rest/build-status/1.0/commits/" + change.getToHash());
     }
 
+    return links;
+  }
+
+  @Override
+  public BitBucketPPRClientType getClientType() {
+    return BitBucketPPRClientType.SERVER;
+  }
+
+  @Override
+  public List<String> getChangedFilesLinks(String baseUrl) throws MalformedURLException {
+    List<BitBucketPPRServerChange> changes = payload.getServerChanges();
+    if (changes == null || changes.isEmpty()) {
+      return null;
+    }
+    BitBucketPPRServerRepository repository = payload.getServerRepository();
+    String projectKey = repository.getProject() != null ? repository.getProject().getKey() : null;
+    String repoSlug = repository.getSlug();
+    if (!isSafePathSegment(projectKey) || !isSafePathSegment(repoSlug)) {
+      logger.warning("Refusing to query Bitbucket Server repository with invalid path segments");
+      return null;
+    }
+    List<String[]> ranges = new ArrayList<>();
+    for (BitBucketPPRServerChange change : changes) {
+      String toHash = change.getToHash();
+      if (StringUtils.isBlank(toHash) || BitBucketPPRConst.EMPTY_HASH.equals(toHash)) {
+        continue;
+      }
+      if (!isSafePathSegment(toHash)) {
+        logger.warning("Refusing Bitbucket Server push change with invalid target commit hash");
+        return null;
+      }
+      String fromHash = change.getFromHash();
+      if (StringUtils.isBlank(fromHash) || BitBucketPPRConst.EMPTY_HASH.equals(fromHash)) {
+        logger.fine(
+            "Bitbucket Server push creates a new ref without a previous commit; includedRegions cannot be applied");
+        return null;
+      }
+      if (!isSafePathSegment(fromHash)) {
+        logger.warning("Refusing Bitbucket Server push change with invalid previous commit hash");
+        return null;
+      }
+      ranges.add(new String[] {toHash, fromHash});
+    }
+    if (ranges.isEmpty()) {
+      return null;
+    }
+    if (StringUtils.isBlank(baseUrl)) {
+      throw new MalformedURLException("Bitbucket Server base URL is blank");
+    }
+    String normalizedBase = stripTrailingSlashes(new URL(baseUrl).toString());
+    List<String> links = new ArrayList<>();
+    for (String[] range : ranges) {
+      links.add(
+          normalizedBase
+              + "/rest/api/1.0/projects/"
+              + projectKey
+              + "/repos/"
+              + repoSlug
+              + "/commits/"
+              + range[0]
+              + "/changes?limit=1000&since="
+              + range[1]);
+    }
     return links;
   }
 

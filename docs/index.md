@@ -22,6 +22,7 @@
 - [Troubleshooting: Some important aspects to keep in mind](#troubleshooting-some-important-aspects-to-keep-in-mind)
     - [About the initialization of the plugin](#about-the-initialization-of-the-plugin)
     - [About the filters on the branches](#about-the-filters-on-the-branches)
+    - [About included regions (path filters)](#about-included-regions-path-filters)
 - [Environment variables](#environment-variables)
 - [Dsl Job actions for Bitbucket Push and Pull Request Trigger](#dsl-job-actions-for-bitbucket-push-and-pull-request-trigger)
 - [Dsl Job snippets](#dsl-job-snippets)
@@ -255,6 +256,38 @@ Talking generally, there are two filters used to 'control the branches':
 
 - You can find al lot of examples in this test
   class: [BitBucketPPRPullRequestCreatedActionFilterTest.java](https://github.com/jenkinsci/bitbucket-push-and-pull-request-plugin/blob/master/src/test/java/io/jenkins/plugins/bitbucketpushandpullrequest/filter/pullrequest/cloud/BitBucketPPRPullRequestCreatedActionFilterTest.java)
+
+### About included regions (path filters)
+
+A single repository can host several independent parts, each with its own pipeline job. The
+**Included Regions** setting on the trigger lets a job build only when at least one changed file
+from a push or pull request matches one of the configured regular expressions (one per line,
+matched against repository-relative paths with Java `Pattern.matcher(path).matches()`).
+
+```groovy
+properties([
+    pipelineTriggers([
+        [
+            $class          : 'BitBucketPPRTrigger',
+            triggers        : [
+                [
+                    $class      : 'BitBucketPPRPullRequestTriggerFilter',
+                    actionFilter: [
+                        $class: 'BitBucketPPRPullRequestCreatedActionFilter',
+                    ]
+                ]
+            ],
+            includedRegions : 'java/.*\n.*\\.gradle'
+        ]
+    ])
+])
+```
+
+Because Bitbucket webhooks do not list changed files, the plugin queries the Bitbucket REST API
+(`https://api.bitbucket.org/2.0` on Cloud, or the configured propagation URL on Server/Data
+Center) using the credential configured on the trigger or globally (on Server/Data Center, the
+propagation URL and credential must be configured together at the same level). If changed files
+cannot be determined, a warning is logged and the restriction is not applied to that event.
 
 # Environment variables
 

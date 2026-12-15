@@ -60,9 +60,11 @@ import hudson.scm.SCM;
 import hudson.security.ACL;
 import hudson.triggers.Trigger;
 import hudson.triggers.TriggerDescriptor;
+import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import hudson.util.SequentialExecutionQueue;
 import io.jenkins.plugins.bitbucketpushandpullrequest.cause.BitBucketPPRTriggerCause;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRChangedFilesFetcher;
 import io.jenkins.plugins.bitbucketpushandpullrequest.event.BitBucketPPREventContext;
 import io.jenkins.plugins.bitbucketpushandpullrequest.event.BitBucketPPREventFactory;
 import io.jenkins.plugins.bitbucketpushandpullrequest.event.BitBucketPPREventType;
@@ -89,6 +91,8 @@ public class BitBucketPPRTrigger extends Trigger<Job<?, ?>> {
   public static final boolean ALLOW_HOOKURL_OVERRIDE = true;
   public String credentialsId;
   public String propagationUrl;
+  private String includedRegions;
+  private transient volatile BitBucketPPRIncludedRegions compiledIncludedRegions;
 
   // list of classes
 
@@ -110,6 +114,29 @@ public class BitBucketPPRTrigger extends Trigger<Job<?, ?>> {
     } else {
       this.propagationUrl = "";
     }
+  }
+
+  @DataBoundSetter
+  public void setIncludedRegions(@CheckForNull String includedRegions) {
+    this.includedRegions = includedRegions;
+    this.compiledIncludedRegions = null;
+  }
+
+  public String getIncludedRegions() {
+    return includedRegions == null ? "" : includedRegions;
+  }
+
+  public boolean hasIncludedRegions() {
+    return !includedRegions().isEmpty();
+  }
+
+  private BitBucketPPRIncludedRegions includedRegions() {
+    BitBucketPPRIncludedRegions current = compiledIncludedRegions;
+    if (current == null) {
+      current = BitBucketPPRIncludedRegions.of(includedRegions);
+      compiledIncludedRegions = current;
+    }
+    return current;
   }
 
   public String getCredentialsId() {
@@ -156,23 +183,13 @@ public class BitBucketPPRTrigger extends Trigger<Job<?, ?>> {
 
                 @Override
                 public void onPollSuccess(PollingResult pollingResult) {
-                  matchingFilters
-                      .forEach(
-                          filter -> {
-                            try {
-                              BitBucketPPRTriggerCause cause =
-                                  filter.getCause(getLogFile(), bitbucketAction, bitbucketEvent);
-                              if (shouldScheduleJob(filter, pollingResult, bitbucketAction)) {
-                                scheduleJob(cause, bitbucketAction, scmTrigger, observable, filter);
-                              }
-                            } catch (Throwable e) {
-                              logger.warning(
-                                  String.format(
-                                      "During the polling process an exception was thrown: %s.",
-                                      e.getMessage()));
-                              e.printStackTrace();
-                            }
-                          });
+                  handlePollSuccess(
+                      matchingFilters,
+                      pollingResult,
+                      bitbucketEvent,
+                      bitbucketAction,
+                      scmTrigger,
+                      observable);
                 }
 
                 @Override
@@ -197,19 +214,89 @@ public class BitBucketPPRTrigger extends Trigger<Job<?, ?>> {
     }
   }
 
-  private boolean shouldScheduleJob(
-      BitBucketPPRTriggerFilter filter,
+  void handlePollSuccess(
+      List<BitBucketPPRTriggerFilter> matchingFilters,
       PollingResult pollingResult,
-      BitBucketPPRAction bitbucketAction) {
-    logger.finest(
-        String.format(
-            "Should schedule job: %s and (polling result has changes: %s or trigger also if there aren't changes: %s)",
-            filter.shouldScheduleJob(bitbucketAction),
-            pollingResult.hasChanges(),
-            filter.shouldTriggerAlsoIfNothingChanged()));
+      BitBucketPPRHookEvent bitbucketEvent,
+      BitBucketPPRAction bitbucketAction,
+      SCM scmTrigger,
+      BitBucketPPRObservable observable) {
+    boolean fetchedChangedFiles = false;
+    List<String> changedFiles = null;
+    for (BitBucketPPRTriggerFilter filter : matchingFilters) {
+      try {
+        boolean filterShouldSchedule = filter.shouldScheduleJob(bitbucketAction);
+        boolean pollingOrAlways =
+            pollingResult.hasChanges() || filter.shouldTriggerAlsoIfNothingChanged();
+        if (!filterShouldSchedule || !pollingOrAlways) {
+          logger.finest(
+              String.format(
+                  "Should schedule job: %s and (polling result has changes: %s or trigger also if there aren't changes: %s)",
+                  filterShouldSchedule,
+                  pollingResult.hasChanges(),
+                  filter.shouldTriggerAlsoIfNothingChanged()));
+          continue;
+        }
+        if (!fetchedChangedFiles) {
+          changedFiles = fetchChangedFilesIfNeeded(bitbucketAction, scmTrigger);
+          fetchedChangedFiles = true;
+        }
+        boolean regionsMatch = matchesTriggerIncludedRegions(changedFiles);
+        logger.finest(
+            String.format(
+                "Should schedule job: %s and (polling result has changes: %s or trigger also if there aren't changes: %s) and includedRegions match: %s",
+                filterShouldSchedule,
+                pollingResult.hasChanges(),
+                filter.shouldTriggerAlsoIfNothingChanged(),
+                regionsMatch));
+        if (regionsMatch) {
+          BitBucketPPRTriggerCause cause =
+              filter.getCause(getLogFile(), bitbucketAction, bitbucketEvent);
+          scheduleJob(cause, bitbucketAction, scmTrigger, observable, filter);
+        }
+      } catch (Throwable e) {
+        logger.warning(
+            String.format(
+                "During the polling process an exception was thrown: %s.", e.getMessage()));
+        e.printStackTrace();
+      }
+    }
+  }
 
-    return filter.shouldScheduleJob(bitbucketAction)
-        && (pollingResult.hasChanges() || filter.shouldTriggerAlsoIfNothingChanged());
+  BitBucketPPRChangedFilesFetcher createChangedFilesFetcher() {
+    return new BitBucketPPRChangedFilesFetcher();
+  }
+
+  private List<String> fetchChangedFilesIfNeeded(
+      BitBucketPPRAction bitbucketAction, SCM scmTrigger) {
+    if (!hasIncludedRegions()) {
+      return null;
+    }
+    List<String> changedFiles =
+        createChangedFilesFetcher().fetchChangedFiles(bitbucketAction, this, job, scmTrigger);
+    if (changedFiles == null) {
+      logger.warning(
+          "includedRegions is configured but changed files of this event could not be determined; "
+              + "the region restriction cannot be applied to this event.");
+    } else {
+      logger.fine(
+          () ->
+              String.format(
+                  "Changed files of this event (%d): %s",
+                  changedFiles.size(), String.join(", ", changedFiles)));
+    }
+    return changedFiles;
+  }
+
+  private boolean matchesTriggerIncludedRegions(List<String> changedFiles) {
+    boolean matches = includedRegions().matches(changedFiles);
+    if (!matches) {
+      logger.info(
+          String.format(
+              "Not scheduling job %s: no changed file matched includedRegions.",
+              job == null ? "<unknown job>" : job.getName()));
+    }
+    return matches;
   }
 
   private void scheduleJob(
@@ -353,6 +440,16 @@ public class BitBucketPPRTrigger extends Trigger<Job<?, ?>> {
               Collections.emptyList(),
               CredentialsMatchers.always())
           .includeCurrentValue(credentialsId);
+    }
+
+    public FormValidation doCheckIncludedRegions(
+        @AncestorInPath Item context, @QueryParameter String value) {
+      if (context == null) {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+      } else {
+        context.checkPermission(Item.CONFIGURE);
+      }
+      return BitBucketPPRIncludedRegions.validate(value);
     }
 
     @Override

@@ -20,8 +20,11 @@
  ******************************************************************************/
 package io.jenkins.plugins.bitbucketpushandpullrequest.event;
 
+import java.util.List;
 import org.apache.commons.lang3.StringUtils;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
+import org.kohsuke.accmod.Restricted;
+import org.kohsuke.accmod.restrictions.NoExternalUse;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
 import com.cloudbees.plugins.credentials.common.StandardCredentials;
 import com.cloudbees.plugins.credentials.domains.URIRequirementBuilder;
@@ -125,11 +128,34 @@ public class BitBucketPPREventContext {
     return BitBucketPPRPluginConfig.getInstance();
   }
 
-  public String getCredentialsId() {
-    if (StringUtils.isNotBlank(trigger.getCredentialsId()))
+  @Restricted(NoExternalUse.class)
+  public static String resolveCredentialsId(
+      BitBucketPPRTrigger trigger, BitBucketPPRPluginConfig globalConfig) {
+    if (trigger != null && StringUtils.isNotBlank(trigger.getCredentialsId())) {
       return trigger.getCredentialsId();
-    if (StringUtils.isNotBlank(getGlobalConfig().getCredentialsId()))
-      return getGlobalConfig().getCredentialsId();
+    }
+    if (globalConfig != null && StringUtils.isNotBlank(globalConfig.getCredentialsId())) {
+      return globalConfig.getCredentialsId();
+    }
+    return null;
+  }
+
+  @Restricted(NoExternalUse.class)
+  public static UserRemoteConfig firstRemoteConfig(SCM scm) {
+    if (scm instanceof GitSCM gitSCM) {
+      List<UserRemoteConfig> remotes = gitSCM.getUserRemoteConfigs();
+      if (remotes != null && !remotes.isEmpty()) {
+        return remotes.get(0);
+      }
+    }
+    return null;
+  }
+
+  public String getCredentialsId() {
+    String id = resolveCredentialsId(trigger, getGlobalConfig());
+    if (id != null) {
+      return id;
+    }
     throw new RuntimeException("Credentials for propagation are not set.");
   }
 
@@ -164,9 +190,7 @@ public class BitBucketPPREventContext {
   }
 
   public UserRemoteConfig getUserRemoteConfigs(SCM scm) {
-    GitSCM gitSCM = (GitSCM) scm;
-    UserRemoteConfig config = gitSCM.getUserRemoteConfigs().get(0);
-    return config;
+    return firstRemoteConfig(scm);
   }
 
   public BitBucketPPRServerNotificationConfig getNotificationConfig() {

@@ -25,10 +25,7 @@ import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import org.apache.commons.lang3.NotImplementedException;
-import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import com.cloudbees.plugins.credentials.common.StandardCredentials;
-import com.cloudbees.plugins.credentials.common.StandardUsernamePasswordCredentials;
 import com.github.scribejava.core.model.Verb;
 import io.jenkins.plugins.bitbucketpushandpullrequest.client.api.BitBucketPPRApiResponse;
 import io.jenkins.plugins.bitbucketpushandpullrequest.client.api.BitBucketPPRNotificationSender;
@@ -86,16 +83,8 @@ public class DefaultBitBucketPPRClient implements BitBucketPPRClient {
     
     
     try {
-      BitBucketPPRApiResponse response = switch (credentials) {
-        case StandardUsernamePasswordCredentials usernamePasswordCredentials ->
-            BitBucketPPRNotificationSender.sendBasicAuth(usernamePasswordCredentials, verb, url,
-                payload);
-        case StringCredentials stringCredentials -> type == BitBucketPPRClientType.CLOUD
-            ? BitBucketPPRNotificationSender.sendOAuth2(stringCredentials, verb, url, payload)
-            : BitBucketPPRNotificationSender.sendBearer(stringCredentials, verb, url, payload);
-        case null, default -> throw new NotImplementedException(
-            "Credentials provider for state notification not found");
-      };
+      BitBucketPPRApiResponse response =
+          BitBucketPPRNotificationSender.send(credentials, type, verb, url, payload);
 
       BitBucketPPRUtils.warnOnHttpError(url, response.statusCode(), response.body());
 

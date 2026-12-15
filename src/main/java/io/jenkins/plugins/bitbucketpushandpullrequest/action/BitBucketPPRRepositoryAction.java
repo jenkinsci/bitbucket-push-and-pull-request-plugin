@@ -22,6 +22,8 @@
 package io.jenkins.plugins.bitbucketpushandpullrequest.action;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
+import io.jenkins.plugins.bitbucketpushandpullrequest.client.BitBucketPPRClientType;
+import io.jenkins.plugins.bitbucketpushandpullrequest.common.BitBucketPPRConst;
 import io.jenkins.plugins.bitbucketpushandpullrequest.common.BitBucketPPRUtils;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRPayloadPropertyNotFoundException;
 import io.jenkins.plugins.bitbucketpushandpullrequest.exception.BitBucketPPRRepositoryNotParsedException;
@@ -40,6 +42,7 @@ import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRLi
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRPush;
 import io.jenkins.plugins.bitbucketpushandpullrequest.model.cloud.BitBucketPPRRepository;
 import java.util.stream.Collectors;
+import org.apache.commons.lang3.StringUtils;
 
 import static org.apache.commons.lang3.ObjectUtils.isEmpty;
 
@@ -172,6 +175,66 @@ public class BitBucketPPRRepositoryAction extends BitBucketPPRActionAbstract
                     COMMIT,
                     c.getNewChange().getTarget().getHash()))
         .collect(Collectors.toList());
+  }
+
+  @Override
+  public BitBucketPPRClientType getClientType() {
+    return BitBucketPPRClientType.CLOUD;
+  }
+
+  @Override
+  public List<String> getChangedFilesLinks(String baseUrl) {
+    List<BitBucketPPRChange> changes = payload.getPush().getChanges();
+    if (changes == null || changes.isEmpty()) {
+      return null;
+    }
+    if (!isSafePathSegment(workspace) || !isSafePathSegment(repoSlug)) {
+      logger.warning("Refusing to query Bitbucket Cloud repository with invalid path segments");
+      return null;
+    }
+    String apiBase =
+        StringUtils.isBlank(baseUrl)
+            ? BITBUCKET_API_BASE_URL
+            : stripTrailingSlashes(baseUrl);
+    List<String> links = new ArrayList<>();
+    for (BitBucketPPRChange change : changes) {
+      String newHash =
+          change.getNewChange() != null && change.getNewChange().getTarget() != null
+              ? change.getNewChange().getTarget().getHash()
+              : null;
+      if (StringUtils.isBlank(newHash) || BitBucketPPRConst.EMPTY_HASH.equals(newHash)) {
+        continue;
+      }
+      if (!isSafePathSegment(newHash)) {
+        logger.warning("Refusing Cloud push change with invalid target commit hash");
+        return null;
+      }
+      String oldHash =
+          change.getOldChange() != null && change.getOldChange().getTarget() != null
+              ? change.getOldChange().getTarget().getHash()
+              : null;
+      if (StringUtils.isBlank(oldHash) || BitBucketPPRConst.EMPTY_HASH.equals(oldHash)) {
+        logger.fine(
+            "Cloud push creates a new ref without a previous commit; includedRegions cannot be applied");
+        return null;
+      }
+      if (!isSafePathSegment(oldHash)) {
+        logger.warning("Refusing Cloud push change with invalid previous commit hash");
+        return null;
+      }
+      // Bitbucket Cloud diffstat takes source..destination (with default topic=true), so a
+      // fast-forward push must request new..old.
+      links.add(
+          String.join(
+              "/",
+              apiBase,
+              BITBUCKET_REPOSITORIES,
+              workspace,
+              repoSlug,
+              "diffstat",
+              newHash + ".." + oldHash));
+    }
+    return links.isEmpty() ? null : links;
   }
 
   @Override

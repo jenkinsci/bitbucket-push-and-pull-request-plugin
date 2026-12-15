@@ -38,6 +38,9 @@ public class BitBucketPPRChange implements Serializable {
   private List<BitBucketPPRCommit> commits;
 
 
+  @SerializedName("old")
+  private BitBucketPPRNew oldChange;
+
   @SerializedName("new")
   private BitBucketPPRNew newChange;
 
@@ -88,6 +91,14 @@ public class BitBucketPPRChange implements Serializable {
 
   public void setClosed(final boolean closed) {
     this.closed = closed;
+  }
+
+  public BitBucketPPRNew getOldChange() {
+    return oldChange;
+  }
+
+  public void setOldChange(final BitBucketPPRNew oldChange) {
+    this.oldChange = oldChange;
   }
 
   public BitBucketPPRNew getNewChange() {
