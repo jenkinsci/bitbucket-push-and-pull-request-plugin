@@ -91,19 +91,45 @@ class BitBucketPPRApiResponseTest {
   }
 
   @Test
-  void getBodyIsReadBeyondTheLogCapButStillBounded() throws Exception {
-    for (int size : new int[] {CAP + 4096, GET_CAP + 4096}) {
-      byte[] body = new byte[size];
-      java.util.Arrays.fill(body, (byte) 'd');
-      BasicHttpResponse apache =
-          new BasicHttpResponse(new BasicStatusLine(HttpVersion.HTTP_1_1, 200, "OK"));
-      apache.setEntity(new ByteArrayEntity(body));
-      Response scribejava = new Response(200, "OK", Map.of(), new ByteArrayInputStream(body));
+  void getBodyIsReadWholeUpToItsCap() throws Exception {
+    for (int size : new int[] {CAP + 4096, GET_CAP}) {
+      byte[] body = bodyOf(size);
 
-      int expected = Math.min(size, GET_CAP);
-      assertEquals(expected, BitBucketPPRApiResponse.from(apache, Verb.GET).body().length());
-      assertEquals(expected, BitBucketPPRApiResponse.from(scribejava, Verb.GET).body().length());
+      assertEquals(size,
+          BitBucketPPRApiResponse.from(apacheResponse(body), Verb.GET).body().length());
+      assertEquals(size,
+          BitBucketPPRApiResponse.from(scribejavaResponse(body), Verb.GET).body().length());
     }
+  }
+
+  @Test
+  void getBodyOverItsCapIsAnErrorAndNotAPartialBody() {
+    byte[] body = bodyOf(GET_CAP + 1);
+
+    IOException apache = assertThrows(IOException.class,
+        () -> BitBucketPPRApiResponse.from(apacheResponse(body), Verb.GET));
+    IOException scribejava = assertThrows(IOException.class,
+        () -> BitBucketPPRApiResponse.from(scribejavaResponse(body), Verb.GET));
+
+    assertTrue(apache.getMessage().contains("longer than"), apache::getMessage);
+    assertTrue(scribejava.getMessage().contains("longer than"), scribejava::getMessage);
+  }
+
+  private static byte[] bodyOf(int size) {
+    byte[] body = new byte[size];
+    java.util.Arrays.fill(body, (byte) 'd');
+    return body;
+  }
+
+  private static BasicHttpResponse apacheResponse(byte[] body) {
+    BasicHttpResponse response =
+        new BasicHttpResponse(new BasicStatusLine(HttpVersion.HTTP_1_1, 200, "OK"));
+    response.setEntity(new ByteArrayEntity(body));
+    return response;
+  }
+
+  private static Response scribejavaResponse(byte[] body) {
+    return new Response(200, "OK", Map.of(), new ByteArrayInputStream(body));
   }
 
   @Test

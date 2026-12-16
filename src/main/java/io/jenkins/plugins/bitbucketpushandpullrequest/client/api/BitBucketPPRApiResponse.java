@@ -22,6 +22,7 @@
 package io.jenkins.plugins.bitbucketpushandpullrequest.client.api;
 
 import com.github.scribejava.core.model.Verb;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -48,7 +49,7 @@ public record BitBucketPPRApiResponse(int statusCode, String body) {
 
   // The reply to a GET is parsed, so it has to arrive whole: one page lists up to 1000 changed
   // files, each taking from a few hundred bytes to a few KB. The limit only keeps a misrouted
-  // endpoint from being buffered without bound; a longer reply is cut and fails to parse.
+  // endpoint from being buffered without bound; a longer reply is an error, never a partial body.
   private static final int MAX_PARSED_BODY_BYTES = 8 * 1024 * 1024;
 
   /**
@@ -64,14 +65,13 @@ public record BitBucketPPRApiResponse(int statusCode, String body) {
     if (entity == null) {
       return new BitBucketPPRApiResponse(statusCode, "");
     }
-    // The body is read up to a cap: an oversized reply (a proxy error page, a misrouted endpoint)
-    // must not be buffered whole. The client is closed after every call, so the unread remainder
-    // cannot poison a pooled connection.
-    byte[] head;
+    // The client is closed after every call, so an unread remainder cannot poison a pooled
+    // connection.
+    byte[] body;
     try (InputStream content = entity.getContent()) {
-      head = content.readNBytes(maxBodyBytes(verb));
+      body = readBody(content, verb);
     }
-    return new BitBucketPPRApiResponse(statusCode, new String(head, charsetOf(entity)));
+    return new BitBucketPPRApiResponse(statusCode, new String(body, charsetOf(entity)));
   }
 
   /**
@@ -81,39 +81,42 @@ public record BitBucketPPRApiResponse(int statusCode, String body) {
    */
   public static BitBucketPPRApiResponse from(
       com.github.scribejava.core.model.Response response, Verb verb) throws IOException {
-    int maxBodyBytes = maxBodyBytes(verb);
     InputStream stream = response.getStream();
     if (stream == null) {
       // A scribejava Response can also be built directly from a materialized String body, in
       // which case there is no stream to read: the same budget applies to the string.
-      String body = response.getBody();
+      String text = response.getBody() == null ? "" : response.getBody();
+      byte[] capped =
+          readBody(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), verb);
       return new BitBucketPPRApiResponse(response.getCode(),
-          capUtf8(body == null ? "" : body, maxBodyBytes));
+          new String(capped, StandardCharsets.UTF_8));
     }
     boolean gzip = "gzip".equalsIgnoreCase(response.getHeader("Content-Encoding"));
-    byte[] head;
+    byte[] body;
     // Two resources on purpose: the GZIPInputStream constructor reads the gzip header eagerly
     // and throws on a malformed body, and in that case the wrapper resource is never
     // initialized. Declaring the raw stream as its own resource first guarantees it is closed
     // even when building the wrapper fails; scribejava's Response.close() would not close it.
     try (InputStream raw = stream;
         InputStream content = gzip ? new GZIPInputStream(raw) : raw) {
-      head = content.readNBytes(maxBodyBytes);
+      body = readBody(content, verb);
     }
     return new BitBucketPPRApiResponse(response.getCode(),
-        new String(head, StandardCharsets.UTF_8));
+        new String(body, StandardCharsets.UTF_8));
   }
 
-  private static int maxBodyBytes(Verb verb) {
-    return verb == Verb.GET ? MAX_PARSED_BODY_BYTES : MAX_LOGGED_BODY_BYTES;
-  }
-
-  private static String capUtf8(String body, int maxBodyBytes) {
-    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-    if (bytes.length <= maxBodyBytes) {
-      return body;
+  // An oversized reply (a proxy error page, a misrouted endpoint) must not be buffered whole. A
+  // body that only feeds logs is cut; one that is parsed fails here, where the reason is known.
+  private static byte[] readBody(InputStream content, Verb verb) throws IOException {
+    if (verb != Verb.GET) {
+      return content.readNBytes(MAX_LOGGED_BODY_BYTES);
     }
-    return new String(bytes, 0, maxBodyBytes, StandardCharsets.UTF_8);
+    byte[] body = content.readNBytes(MAX_PARSED_BODY_BYTES + 1);
+    if (body.length > MAX_PARSED_BODY_BYTES) {
+      throw new IOException(
+          "The Bitbucket API reply is longer than " + MAX_PARSED_BODY_BYTES + " bytes");
+    }
+    return body;
   }
 
   private static Charset charsetOf(HttpEntity entity) {
