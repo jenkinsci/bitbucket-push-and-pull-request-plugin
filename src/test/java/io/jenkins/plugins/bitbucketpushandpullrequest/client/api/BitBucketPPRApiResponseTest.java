@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.scribejava.core.model.Response;
+import com.github.scribejava.core.model.Verb;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -41,12 +42,14 @@ import org.apache.http.message.BasicStatusLine;
 import org.junit.jupiter.api.Test;
 
 /**
- * The body only feeds logs, so both materialization paths (Apache entity and scribejava
- * response) must read at most the fixed cap: an oversized reply must never be buffered whole.
+ * Both materialization paths (Apache entity and scribejava response) read the body up to a cap, so
+ * an oversized reply is never buffered whole. The cap is small for notifications, whose reply only
+ * feeds logs, and large for GET, whose reply is parsed.
  */
 class BitBucketPPRApiResponseTest {
 
   private static final int CAP = 16 * 1024;
+  private static final int GET_CAP = 8 * 1024 * 1024;
 
   @Test
   void fromApacheResponseCapsTheBody() throws Exception {
@@ -56,7 +59,7 @@ class BitBucketPPRApiResponseTest {
         new BasicHttpResponse(new BasicStatusLine(HttpVersion.HTTP_1_1, 200, "OK"));
     response.setEntity(new ByteArrayEntity(oversized));
 
-    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response);
+    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response, Verb.POST);
 
     assertEquals(200, materialized.statusCode());
     assertEquals(CAP, materialized.body().length());
@@ -69,7 +72,7 @@ class BitBucketPPRApiResponseTest {
     Response response =
         new Response(503, "Service Unavailable", Map.of(), new ByteArrayInputStream(oversized));
 
-    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response);
+    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response, Verb.POST);
 
     assertEquals(503, materialized.statusCode());
     assertEquals(CAP, materialized.body().length());
@@ -81,10 +84,26 @@ class BitBucketPPRApiResponseTest {
     // the cap must hold there too.
     Response response = new Response(502, "Bad Gateway", Map.of(), "c".repeat(CAP + 4096));
 
-    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response);
+    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response, Verb.POST);
 
     assertEquals(502, materialized.statusCode());
     assertEquals(CAP, materialized.body().getBytes(StandardCharsets.UTF_8).length);
+  }
+
+  @Test
+  void getBodyIsReadBeyondTheLogCapButStillBounded() throws Exception {
+    for (int size : new int[] {CAP + 4096, GET_CAP + 4096}) {
+      byte[] body = new byte[size];
+      java.util.Arrays.fill(body, (byte) 'd');
+      BasicHttpResponse apache =
+          new BasicHttpResponse(new BasicStatusLine(HttpVersion.HTTP_1_1, 200, "OK"));
+      apache.setEntity(new ByteArrayEntity(body));
+      Response scribejava = new Response(200, "OK", Map.of(), new ByteArrayInputStream(body));
+
+      int expected = Math.min(size, GET_CAP);
+      assertEquals(expected, BitBucketPPRApiResponse.from(apache, Verb.GET).body().length());
+      assertEquals(expected, BitBucketPPRApiResponse.from(scribejava, Verb.GET).body().length());
+    }
   }
 
   @Test
@@ -104,7 +123,7 @@ class BitBucketPPRApiResponseTest {
     Response response =
         new Response(500, "Internal Server Error", Map.of("Content-Encoding", "gzip"), broken);
 
-    assertThrows(IOException.class, () -> BitBucketPPRApiResponse.from(response));
+    assertThrows(IOException.class, () -> BitBucketPPRApiResponse.from(response, Verb.POST));
     assertTrue(closed.get(),
         "the raw stream must be closed when the gzip wrapper fails to build");
   }
@@ -118,7 +137,7 @@ class BitBucketPPRApiResponseTest {
     Response response = new Response(401, "Unauthorized", Map.of("Content-Encoding", "gzip"),
         new ByteArrayInputStream(compressed.toByteArray()));
 
-    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response);
+    BitBucketPPRApiResponse materialized = BitBucketPPRApiResponse.from(response, Verb.POST);
 
     assertEquals(401, materialized.statusCode());
     assertTrue(materialized.body().contains("unauthorized"),

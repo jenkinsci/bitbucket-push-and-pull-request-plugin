@@ -57,6 +57,8 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -103,6 +105,12 @@ class BitBucketPPRChangedFilesFetcherTest {
     try (OutputStream os = exchange.getResponseBody()) {
       os.write(body);
     }
+  }
+
+  private static List<String> manyPaths(int count) {
+    return IntStream.range(0, count)
+        .mapToObj(i -> "services/billing/src/main/java/com/example/billing/Component" + i + ".java")
+        .toList();
   }
 
   private static BitBucketPPRPullRequestAction cloudPrAction(String payloadJson)
@@ -287,6 +295,47 @@ class BitBucketPPRChangedFilesFetcherTest {
 
     assertEquals(2, apiRequests.size());
     assertEquals(List.of("java/App.java", "java/Util.java"), files);
+  }
+
+  @Test
+  void cloudDiffstatPageWithManyFilesIsReadWhole() throws Exception {
+    // Entry shape and page size of a real Bitbucket Cloud diffstat: 500 files per page.
+    List<String> paths = manyPaths(500);
+    String page =
+        paths.stream()
+            .map(
+                path ->
+                    """
+                    {"type": "diffstat", "status": "modified", "lines_added": 1, "lines_removed": 1,
+                     "old": {"path": "%1$s", "type": "commit_file", "escaped_path": "%1$s",
+                       "links": {"self": {"href": "https://api.bitbucket.org/2.0/repositories/my-workspace/my-repo/src/1111111111111111111111111111111111111111/%1$s"}}},
+                     "new": {"path": "%1$s", "type": "commit_file", "escaped_path": "%1$s",
+                       "links": {"self": {"href": "https://api.bitbucket.org/2.0/repositories/my-workspace/my-repo/src/2222222222222222222222222222222222222222/%1$s"}}}}
+                    """
+                        .formatted(path))
+            .collect(Collectors.joining(",", "{\"values\": [", "], \"pagelen\": 500, \"page\": 1}"));
+    HttpServer apiServer = startServer();
+    apiServer.createContext("/", ex -> sendJson(ex, page));
+    apiServer.start();
+
+    BitBucketPPRAction action =
+        cloudPrAction(
+            """
+            {
+              "repository": {"links": {"html": {"href": "https://bitbucket.org/my-workspace/my-repo"}}},
+              "pullrequest": {"id": "7"}
+            }
+            """);
+    BitBucketPPRTrigger trigger = new BitBucketPPRTrigger(List.of());
+    trigger.setCredentialsId("bb-cred");
+
+    List<String> files =
+        fetcherWith("http://127.0.0.1:" + apiServer.getAddress().getPort(), null, null, null, null)
+            .fetchChangedFiles(
+                action, trigger, null, gitScm("https://bitbucket.org/my-workspace/my-repo.git", null));
+
+    assertNotNull(files, "a page larger than the log budget must still be parsed");
+    assertEquals(paths, files);
   }
 
   @Test
@@ -627,6 +676,56 @@ class BitBucketPPRChangedFilesFetcherTest {
             "/rest/api/1.0/projects/PROJ/repos/my-repo/pull-requests/42/changes?limit=1000&start=1"),
         requests);
     assertEquals(List.of("java/First.java", "old/Second.java", "java/Second.java"), files);
+  }
+
+  @Test
+  void serverChangesPageWithManyFilesIsReadWhole() throws Exception {
+    // 1000 entries is the page size the plugin asks for (limit=1000).
+    List<String> paths = manyPaths(1000);
+    String page =
+        paths.stream()
+            .map(
+                path ->
+                    """
+                    {"contentId": "2222222222222222222222222222222222222222",
+                     "fromContentId": "1111111111111111111111111111111111111111",
+                     "path": {"components": ["%1$s"], "name": "%1$s", "toString": "%1$s"},
+                     "executable": false, "type": "MODIFY", "nodeType": "FILE",
+                     "links": {"self": [{"href": "https://bb.example/projects/PROJ/repos/my-repo/pull-requests/42/diff#%1$s"}]}}
+                    """
+                        .formatted(path))
+            .collect(
+                Collectors.joining(
+                    ",", "{\"size\": 1000, \"limit\": 1000, \"isLastPage\": true, \"values\": [", "]}"));
+    HttpServer server = startServer();
+    server.createContext("/", ex -> sendJson(ex, page));
+    server.start();
+
+    BitBucketPPRAction action =
+        serverPrAction(
+            """
+            {
+              "pullRequest": {
+                "id": 42,
+                "toRef": {
+                  "repository": {
+                    "slug": "my-repo",
+                    "project": {"key": "PROJ"},
+                    "links": {"clone": [{"name": "https", "href": "https://bb.example/scm/proj/my-repo.git"}]}
+                  }
+                }
+              }
+            }
+            """);
+    BitBucketPPRTrigger trigger = new BitBucketPPRTrigger(List.of());
+    trigger.setPropagationUrl("http://127.0.0.1:" + server.getAddress().getPort());
+    trigger.setCredentialsId("server-cred");
+
+    List<String> files =
+        fetcherWith(null, null, null, null).fetchChangedFiles(action, trigger, null, null);
+
+    assertNotNull(files, "a page larger than the log budget must still be parsed");
+    assertEquals(paths, files);
   }
 
   @Test

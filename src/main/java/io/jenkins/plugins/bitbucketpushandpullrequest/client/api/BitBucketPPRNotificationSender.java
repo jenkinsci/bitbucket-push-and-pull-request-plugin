@@ -133,7 +133,7 @@ public final class BitBucketPPRNotificationSender {
       service.signRequest(token, request);
 
       try (Response response = service.execute(request)) {
-        return BitBucketPPRApiResponse.from(response);
+        return BitBucketPPRApiResponse.from(response, verb);
       }
     } catch (InterruptedException e) {
       // Restored next to the blocking calls, so every caller of this sender inherits the
@@ -169,7 +169,8 @@ public final class BitBucketPPRNotificationSender {
 
     try (CloseableHttpClient client =
         HttpClients.custom().useSystemProperties().disableRedirectHandling().build()) {
-      return client.execute(request.build(), BitBucketPPRApiResponse::from);
+      return client.execute(request.build(),
+          response -> BitBucketPPRApiResponse.from(response, verb));
     }
   }
 
