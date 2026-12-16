@@ -21,6 +21,8 @@
 
 package io.jenkins.plugins.bitbucketpushandpullrequest.client.api;
 
+import com.github.scribejava.core.model.Verb;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -42,27 +44,34 @@ import org.kohsuke.accmod.restrictions.NoExternalUse;
 @Restricted(NoExternalUse.class)
 public record BitBucketPPRApiResponse(int statusCode, String body) {
 
-  private static final int MAX_BODY_BYTES = 16 * 1024;
+  // The reply to a notification (POST, DELETE) only feeds logs.
+  private static final int MAX_LOGGED_BODY_BYTES = 16 * 1024;
+
+  // The reply to a GET is parsed, so it has to arrive whole: one page lists up to 1000 changed
+  // files, each taking from a few hundred bytes to a few KB. The limit only keeps a misrouted
+  // endpoint from being buffered without bound; a longer reply is an error, never a partial body.
+  private static final int MAX_PARSED_BODY_BYTES = 8 * 1024 * 1024;
 
   /**
    * Materializes an Apache HttpClient response. Used as the {@code ResponseHandler} of
    * {@code CloseableHttpClient#execute(HttpUriRequest, ResponseHandler)}, the execution form that
-   * releases the connection before returning.
+   * releases the connection before returning. The verb of the request decides how much of the body
+   * is read.
    */
-  public static BitBucketPPRApiResponse from(HttpResponse response) throws IOException {
+  public static BitBucketPPRApiResponse from(HttpResponse response, Verb verb)
+      throws IOException {
     int statusCode = response.getStatusLine().getStatusCode();
     HttpEntity entity = response.getEntity();
     if (entity == null) {
       return new BitBucketPPRApiResponse(statusCode, "");
     }
-    // The body only feeds logs, so it is read up to a fixed cap: an oversized reply (a proxy
-    // error page, a misrouted endpoint) must not be buffered whole. The client is closed after
-    // every call, so the unread remainder cannot poison a pooled connection.
-    byte[] head;
+    // The client is closed after every call, so an unread remainder cannot poison a pooled
+    // connection.
+    byte[] body;
     try (InputStream content = entity.getContent()) {
-      head = content.readNBytes(MAX_BODY_BYTES);
+      body = readBody(content, verb);
     }
-    return new BitBucketPPRApiResponse(statusCode, new String(head, charsetOf(entity)));
+    return new BitBucketPPRApiResponse(statusCode, new String(body, charsetOf(entity)));
   }
 
   /**
@@ -70,35 +79,44 @@ public record BitBucketPPRApiResponse(int statusCode, String body) {
    * decompressed when the reply declares {@code Content-Encoding: gzip}, mirroring what
    * {@code Response#getBody()} would do, but reading at most the cap.
    */
-  public static BitBucketPPRApiResponse from(com.github.scribejava.core.model.Response response)
-      throws IOException {
+  public static BitBucketPPRApiResponse from(
+      com.github.scribejava.core.model.Response response, Verb verb) throws IOException {
     InputStream stream = response.getStream();
     if (stream == null) {
       // A scribejava Response can also be built directly from a materialized String body, in
       // which case there is no stream to read: the same budget applies to the string.
-      String body = response.getBody();
-      return new BitBucketPPRApiResponse(response.getCode(), capUtf8(body == null ? "" : body));
+      String text = response.getBody() == null ? "" : response.getBody();
+      byte[] capped =
+          readBody(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), verb);
+      return new BitBucketPPRApiResponse(response.getCode(),
+          new String(capped, StandardCharsets.UTF_8));
     }
     boolean gzip = "gzip".equalsIgnoreCase(response.getHeader("Content-Encoding"));
-    byte[] head;
+    byte[] body;
     // Two resources on purpose: the GZIPInputStream constructor reads the gzip header eagerly
     // and throws on a malformed body, and in that case the wrapper resource is never
     // initialized. Declaring the raw stream as its own resource first guarantees it is closed
     // even when building the wrapper fails; scribejava's Response.close() would not close it.
     try (InputStream raw = stream;
         InputStream content = gzip ? new GZIPInputStream(raw) : raw) {
-      head = content.readNBytes(MAX_BODY_BYTES);
+      body = readBody(content, verb);
     }
     return new BitBucketPPRApiResponse(response.getCode(),
-        new String(head, StandardCharsets.UTF_8));
+        new String(body, StandardCharsets.UTF_8));
   }
 
-  private static String capUtf8(String body) {
-    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-    if (bytes.length <= MAX_BODY_BYTES) {
-      return body;
+  // An oversized reply (a proxy error page, a misrouted endpoint) must not be buffered whole. A
+  // body that only feeds logs is cut; one that is parsed fails here, where the reason is known.
+  private static byte[] readBody(InputStream content, Verb verb) throws IOException {
+    if (verb != Verb.GET) {
+      return content.readNBytes(MAX_LOGGED_BODY_BYTES);
     }
-    return new String(bytes, 0, MAX_BODY_BYTES, StandardCharsets.UTF_8);
+    byte[] body = content.readNBytes(MAX_PARSED_BODY_BYTES + 1);
+    if (body.length > MAX_PARSED_BODY_BYTES) {
+      throw new IOException(
+          "The Bitbucket API reply is longer than " + MAX_PARSED_BODY_BYTES + " bytes");
+    }
+    return body;
   }
 
   private static Charset charsetOf(HttpEntity entity) {
