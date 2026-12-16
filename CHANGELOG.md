@@ -1,5 +1,10 @@
 # Change Log
 
+## Unreleased
+
+### Features
+* **Trigger builds only for changes in selected paths** - A new *Included Regions* option on the trigger takes one regular expression per line, matched against the full path of each changed file, relative to the repository root. The build starts only if at least one changed file matches. It applies to push and pull request events, on Bitbucket Cloud and on Bitbucket Server / Data Center. The plugin reads the list of changed files from the Bitbucket REST API, so a credential has to be configured on the trigger or globally; on Bitbucket Server / Data Center the credential and the *Propagation URL* have to be set together, at the same level. If the changed files cannot be determined, for example when a push creates a new branch, a warning is logged and the restriction is not applied to that event. Jobs that leave the option empty behave as before. Fixes #296.
+
 ## 4.1.0 (2026-09-10)
 
 ### Breaking Changes
